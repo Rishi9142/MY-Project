@@ -1,0 +1,716 @@
+import streamlit as st
+import duckdb
+from pathlib import Path
+
+from xlsx_loader import (
+    list_sheets,
+    import_excel
+)
+
+from utils import (
+    export_buttons,
+    get_tables,
+    preview_table,
+    get_row_count
+)
+
+from filter_builder import (
+    render_filter_builder
+)
+
+from lookup_module import (
+    render_lookup
+)
+
+from join_module import (
+    render_join
+)
+
+from append_module import (
+    render_append
+)
+
+from key_value_extraction import (
+    render_key_value_extraction
+)
+
+from duplicate_module import (
+    render_duplicates
+)
+
+from summarize_module import (
+    render_summarize
+)
+
+from gap_detection import (
+    render_gap_detection
+)
+
+from aging_analysis import (
+    render_aging_analysis
+)
+
+from exception_testing import (
+    render_exception_testing
+)
+
+from benford_analysis import (
+    render_benford_analysis
+)
+
+from profiling_module import (
+    render_profiling
+)
+
+from calculated_column import (
+    render_calculated_column
+)
+
+from direct_query import (
+    render_direct_query
+)
+
+from database_manager import (
+    render_database_manager
+)
+
+from column_manager import (
+    render_column_manager
+)
+
+from pivot_module import (
+    render_pivot
+)
+
+
+from cross_tab_module import (
+    render_cross_tab
+)
+
+# from database_manager import (
+#     render_database_manager
+# )
+
+# --------------------------------------------------
+# PAGE CONFIG
+# --------------------------------------------------
+
+st.set_page_config(
+    page_title="Audit Analytics Platform",
+    layout="wide"
+)
+
+st.title(
+    "Audit Analytics Tool"
+)
+
+st.caption(
+    "Excel + DuckDB + Streamlit"
+)
+st.caption(
+    "Developed by TG"
+)
+
+# --------------------------------------------------
+# DATABASE
+# --------------------------------------------------
+
+DB_PATH = Path(
+    "audit_analytics.duckdb"
+)
+
+con = duckdb.connect(
+    str(DB_PATH)
+)
+
+# --------------------------------------------------
+# SIDEBAR IMPORT
+# --------------------------------------------------
+
+st.sidebar.header(
+    "Import Excel"
+)
+
+file_path = st.sidebar.text_input(
+    "Excel File Path"
+)
+
+batch_size = st.sidebar.selectbox(
+    "Batch Size",
+    [
+        1000,
+        5000,
+        10000,
+        50000,
+        100000
+    ],
+    index=1
+)
+
+if st.sidebar.button(
+    "Read Workbook"
+):
+
+    try:
+
+        path = Path(
+            file_path.strip().strip('"')
+        )
+
+        if not path.exists():
+
+            st.sidebar.error(
+                "File not found"
+            )
+
+        else:
+
+            sheets = list_sheets(
+                path
+            )
+
+            st.session_state[
+                "workbook_path"
+            ] = str(path)
+
+            st.session_state[
+                "sheets"
+            ] = sheets
+
+            st.sidebar.success(
+                f"{len(sheets)} sheet(s) found"
+            )
+
+    except Exception as exc:
+
+        st.sidebar.error(
+            str(exc)
+        )
+
+# --------------------------------------------------
+# IMPORT SHEET
+# --------------------------------------------------
+
+if "sheets" in st.session_state:
+
+    selected_sheet = (
+        st.sidebar.selectbox(
+            "Worksheet",
+            st.session_state[
+                "sheets"
+            ]
+        )
+    )
+
+    if st.sidebar.button(
+        "Import Worksheet"
+    ):
+
+        try:
+
+            table, count, columns = (
+                import_excel(
+                    con,
+                    st.session_state[
+                        "workbook_path"
+                    ],
+                    selected_sheet,
+                    batch_size=batch_size
+                )
+            )
+
+            st.session_state[
+                "active_table"
+            ] = table
+
+            st.sidebar.success(
+                f"{count:,} rows imported"
+            )
+
+        except Exception as exc:
+
+            st.sidebar.error(
+                str(exc)
+            )
+
+# --------------------------------------------------
+# TABLES
+# --------------------------------------------------
+
+tables = get_tables(
+    con
+)
+
+
+# --------------------------------------------------
+# DATABASE DASHBOARD
+# --------------------------------------------------
+
+st.subheader("Database Dashboard")
+
+try:
+
+    dashboard_data = []
+
+    total_rows = 0
+
+    largest_table = ""
+
+    largest_table_rows = 0
+
+    for table in tables:
+
+        row_count = con.execute(
+            f'''
+            SELECT COUNT(*)
+            FROM "{table}"
+            '''
+        ).fetchone()[0]
+
+        total_rows += row_count
+
+        if row_count > largest_table_rows:
+
+            largest_table_rows = row_count
+            largest_table = table
+
+        dashboard_data.append(
+            {
+                "Table Name": table,
+                "Rows": row_count,
+                "Download": ""
+            }
+        )
+
+    import pandas as pd
+
+    dashboard_df = pd.DataFrame(
+        dashboard_data
+    ).sort_values(
+        "Rows",
+        ascending=False
+    )
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Total Tables",
+        len(tables)
+    )
+
+    col2.metric(
+        "Total Rows",
+        f"{total_rows:,}"
+    )
+
+    col3.metric(
+        "Largest Table Rows",
+        f"{largest_table_rows:,}"
+    )
+
+    st.info(
+        f"Largest Table: {largest_table}"
+    )
+
+    dashboard_df["Rows"] = (
+        dashboard_df["Rows"]
+        .map(lambda x: f"{x:,}")
+    )
+
+    st.markdown("### Available Files")
+
+    h1, h2, h3 = st.columns([5, 2, 3])
+
+    h1.markdown("**File Name**")
+    h2.markdown("**Records**")
+    h3.markdown("**Download**")
+
+    st.divider()
+
+    for table in tables:
+
+        row_count = con.execute(
+            f'SELECT COUNT(*) FROM "{table}"'
+        ).fetchone()[0]
+
+        c1, c2, c3 = st.columns([5, 2, 3])
+
+        c1.write(table)
+
+        c2.write(
+            f"{row_count:,}"
+        )
+
+        with c3:
+
+            if st.button(
+                "Download",
+                key=f"download_{table}"
+            ):
+                st.session_state["download_table"] = table
+
+                st.divider()
+
+            if "download_table" in st.session_state:
+
+                selected_table = st.session_state[
+                    "download_table"
+                ]
+
+                df = con.execute(
+                    f'SELECT * FROM "{selected_table}"'
+                ).fetchdf()
+
+                export_buttons(
+                    df,
+                    selected_table
+                )
+
+except Exception as exc:
+
+    st.error(
+        str(exc)
+    )
+
+st.divider()
+
+
+if not tables:
+
+    st.info(
+        "Import data to begin."
+    )
+
+    st.stop()
+
+default_table = (
+    st.session_state.get(
+        "active_table",
+        tables[0]
+    )
+)
+
+if default_table not in tables:
+
+    default_table = tables[0]
+
+active_table = st.selectbox(
+    "Active Dataset",
+    tables,
+    index=tables.index(
+        default_table
+    )
+)
+
+# --------------------------------------------------
+# DATASET INFO
+# --------------------------------------------------
+
+st.subheader(
+    "Dataset Overview"
+)
+
+row_count = get_row_count(
+    con,
+    active_table
+)
+
+st.metric(
+    "Total Records",
+    f"{row_count:,}"
+)
+
+st.dataframe(
+    preview_table(
+        con,
+        active_table,
+        100
+    ),
+    use_container_width=True
+)
+
+# --------------------------------------------------
+# MODULES
+# --------------------------------------------------
+
+tabs = st.tabs([
+    "Filter Builder",
+    "Lookup",
+    "Join",
+    "Direct Query",
+    "Append",
+    "Key Value Extraction",
+    "Calculated Column",
+    "Column Manager",
+    "Duplicates",
+    "Summarize",
+    "Pivot Table",
+    "Gap Detection",
+    "Aging Analysis",
+    "Exception Testing",
+    "Benford Analysis",
+    "Data Profiling",
+    "Database Manager",
+    "SQL",
+    "Cross Tab"
+])
+
+filter_tab = tabs[0]
+lookup_tab = tabs[1]
+join_tab = tabs[2]
+direct_tab = tabs[3]
+append_tab = tabs[4]
+key_tab = tabs[5]
+calc_tab = tabs[6]
+column_manager_tab = tabs[7]
+dup_tab = tabs[8]
+sum_tab = tabs[9]
+pivot_tab = tabs[10]
+gap_tab = tabs[11]
+aging_tab = tabs[12]
+exception_tab = tabs[13]
+benford_tab = tabs[14]
+profile_tab = tabs[15]
+db_tab = tabs[16]
+sql_tab = tabs[17]
+cross_tab = tabs[18]
+
+# --------------------------------------------------
+# FILTER BUILDER
+# --------------------------------------------------
+
+with filter_tab:
+
+    render_filter_builder(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# LOOKUP
+# --------------------------------------------------
+
+with lookup_tab:
+
+    render_lookup(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# JOIN
+# --------------------------------------------------
+
+with join_tab:
+
+    render_join(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# APPEND
+# --------------------------------------------------
+
+with append_tab:
+
+    render_append(
+        con,
+        tables
+    )
+
+with key_tab:
+
+    render_key_value_extraction(
+        con,
+        tables
+    )
+
+with calc_tab:
+
+    render_calculated_column(
+        con,
+        tables
+    )
+
+# with db_tab:
+
+#     render_database_manager(
+#         con
+#     )  
+# --------------------------------------------------
+# DUPLICATES
+# --------------------------------------------------
+
+with dup_tab:
+
+    render_duplicates(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# SUMMARIZE
+# --------------------------------------------------
+
+with sum_tab:
+
+    render_summarize(
+        con,
+        tables
+    )
+
+
+with pivot_tab:
+    render_pivot(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# GAP DETECTION
+# --------------------------------------------------
+
+with gap_tab:
+
+    render_gap_detection(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# AGING ANALYSIS
+# --------------------------------------------------
+
+with aging_tab:
+
+    render_aging_analysis(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# EXCEPTION TESTING
+# --------------------------------------------------
+
+with exception_tab:
+
+    render_exception_testing(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# BENFORD ANALYSIS
+# --------------------------------------------------
+
+with benford_tab:
+
+    render_benford_analysis(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# DATABASE MANAGER
+# --------------------------------------------------
+
+with db_tab:
+
+    render_database_manager(
+        con
+    )
+
+# --------------------------------------------------
+# DATA PROFILING
+# --------------------------------------------------
+
+with profile_tab:
+
+    render_profiling(
+        con,
+        tables
+    )
+
+
+
+# --------------------------------------------------
+# DIRECT QUERY
+# --------------------------------------------------
+
+with direct_tab:
+
+    render_direct_query(
+        con,
+        tables
+    )
+
+
+# --------------------------------------------------
+# COLUMN MANAGER
+# --------------------------------------------------
+
+with column_manager_tab:
+
+    render_column_manager(
+        con,
+        tables
+    )
+
+
+# --------------------------------------------------
+# DIRECT SQL
+# --------------------------------------------------
+
+with sql_tab:
+
+    st.subheader(
+        "DuckDB SQL"
+    )
+
+    query = st.text_area(
+        "Query",
+        value=f"""
+SELECT *
+FROM "{active_table}"
+LIMIT 100
+""",
+        height=200
+    )
+
+    if st.button(
+        "Run SQL"
+    ):
+
+        try:
+
+            result = con.execute(
+                query
+            ).fetchdf()
+
+            st.dataframe(
+                result,
+                use_container_width=True
+            )
+
+        except Exception as exc:
+
+            st.error(
+                str(exc)
+            )
+
+with cross_tab:
+    render_cross_tab(
+        con,
+        tables
+    )
+
+# --------------------------------------------------
+# FOOTER
+# --------------------------------------------------
+
+st.divider()
+
+st.caption(
+    "Audit Analytics Platform | © Tejas Gavale"
+)
